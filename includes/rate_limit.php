@@ -59,7 +59,7 @@ function rl_cleanup(): void {
 }
 
 // IPs that must never be blocked (put your own office/home IP here)
-const RL_WHITELIST = ['127.0.0.1', '::1'];
+const RL_WHITELIST = ['127.0.0.1', '::1', '102.22.168.35'];
 
 function rl_count(string $key, int $window): int {
     $fh = @fopen(rl_file($key), 'c+');

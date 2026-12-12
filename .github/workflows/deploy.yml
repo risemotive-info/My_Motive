@@ -1,9 +1,9 @@
-name: Deploy to Live Server
+name: Deploy SaaS to Staging
 
 on:
   push:
     branches:
-      - main
+      - saas
 
 jobs:
   deploy:
@@ -14,5 +14,11 @@ jobs:
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USERNAME }}
-          password: ${{ secrets.VPS_PASSWORD }}
-          script: bash /var/www/risemotive-legacy/deploy.sh
+          key: ${{ secrets['VPS_SSH_KEY'] }}
+          port: 22
+          script: |
+            cd /var/www/mymotive-staging
+            git fetch origin saas
+            git checkout saas
+            git pull --ff-only origin saas
+            bash /var/www/mymotive-staging/deploy.sh
