@@ -26,7 +26,7 @@ if (!$setup['ready']) { echo dl_setup_html($conn, $setup); } // NEW: what is mis
 <?php if ($K) { $kp = function ($v, $l, $cls = '', $link = '') { return '<div class="col-6 col-md-4 col-xl-2"><div class="dl-kpi h-100"><div class="v ' . $cls . '">' . ($link ? '<a href="' . $link . '" class="text-reset text-decoration-none">' . $v . '</a>' : $v) . '</div><div class="l">' . $l . '</div></div></div>'; }; ?>
 <form class="d-flex flex-wrap gap-2 align-items-end mb-2"><div class="fw-semibold small me-2 align-self-center">Management dashboard</div>
     <div><input type="date" name="from" value="<?= dl_e($from); ?>" class="form-control form-control-sm"></div><div><input type="date" name="to" value="<?= dl_e($to); ?>" class="form-control form-control-sm"></div>
-    <button class="btn btn-outline-primary btn-sm">Show</button><a href="reports.php?from=<?= dl_e($from); ?>&to=<?= dl_e($to); ?>" class="btn btn-link btn-sm">All 18 reports →</a></form>
+    <button class="btn btn-outline-primary btn-sm">Show</button><a href="analytics.php?from=<?= dl_e($from); ?>&to=<?= dl_e($to); ?>" class="btn btn-link btn-sm">Analytics (charts) →</a><a href="reports.php?from=<?= dl_e($from); ?>&to=<?= dl_e($to); ?>" class="btn btn-link btn-sm">All 18 reports →</a><!-- NEW (spec 20, Task 4): link to the charts --></form>
 <div class="row g-2 mb-2">
     <?= $kp($K['total'], 'Total delegations' . ($K['reassigned'] ? ' <span class="text-muted">(+' . $K['reassigned'] . ' reassigned)</span>' : ''), '', 'list.php')
       . $kp($K['pending'], 'Pending (not yet verified)', '', 'list.php')

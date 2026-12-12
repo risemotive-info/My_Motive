@@ -53,6 +53,7 @@ function offering_type_label(string $type): string { return $type === 'Service' 
         <a href="../purchases/index.php" class="rm-btn rm-btn-secondary rm-btn-sm"><i class="bi bi-clock-history me-1"></i>Purchase History</a>
         <?php if ($canManagePurchaseOrders) { ?>
         <a href="../purchase_orders/index.php" class="rm-btn rm-btn-secondary rm-btn-sm"><i class="bi bi-clipboard-check me-1"></i>Purchase Orders</a>
+        <a href="analytics.php" class="rm-btn rm-btn-secondary rm-btn-sm"><i class="bi bi-graph-up me-1"></i>Analytics</a><!-- NEW (spec 20, Task 3 A) -->
         <a href="reports.php" class="rm-btn rm-btn-secondary rm-btn-sm"><i class="bi bi-bar-chart-fill me-1"></i>Reports</a>
         <?php } ?>
         <?php if ($isAdmin) { ?>
@@ -61,14 +62,13 @@ function offering_type_label(string $type): string { return $type === 'Service' 
     </div>
 </div>
 
-<div class="row mb-4">
-    <div class="col-md-4">
-        <div class="card border-primary">
-            <div class="card-body">
-                <small class="text-muted">Total Stock Value</small>
-                <h4 class="text-primary mb-0">RWF <?= number_format($totalStockValue, 2); ?></h4>
-                <small class="text-muted">Based on Buying Price of active products in stock</small>
-            </div>
+<!-- CHANGED (spec 20, Task 3 A): a compact Total Stock Value card (was a large box); same figure, clearer on every screen -->
+<div class="d-flex flex-wrap gap-2 mb-3">
+    <div class="border rounded-3 bg-white px-3 py-2 d-flex align-items-center gap-2" style="border-color:#C9CEF5 !important; max-width:100%;">
+        <i class="bi bi-box-seam text-primary" aria-hidden="true"></i>
+        <div class="lh-sm">
+            <div class="text-muted" style="font-size:.75rem;">Total stock value <span title="Buying price of active products in stock" class="text-muted">· at buying price</span></div>
+            <div class="fw-bold text-primary text-nowrap" style="font-size:1.05rem;">RWF <?= number_format($totalStockValue, 2); ?></div>
         </div>
     </div>
 </div>

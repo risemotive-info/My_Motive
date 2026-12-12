@@ -30,20 +30,43 @@ function dl_users(mysqli $conn): array { return array_column(mysqli_fetch_all(my
 
 function dl_tabs(mysqli $conn, string $active, string $title, string $right = ''): void
 {
-    $tabs = [['index.php', 'Overview', 'view'], ['list.php', 'Delegations', 'view'], ['taskers.php', 'RM Taskers', 'view'], ['offerings.php', 'Services & Taskers', 'view'], ['agreements.php', 'Agreements', 'view'], ['suggestions.php', 'Suggestions', 'view'], ['compare.php', 'Compare', 'view'],
-        ['payments.php', 'Payments', 'finance'], ['disputes.php', 'Payment disputes', 'finance'], ['issues.php', 'Quality & issues', 'view'], ['performance.php', 'Performance', 'view'],
-        ['staff.php', 'Staff delegation', 'reports'], ['reports.php', 'Reports', 'reports'], ['internal.php', 'Internalization', 'reports'], ['lost.php', 'Unavailable requests', 'view'], ['settings.php', 'Settings', 'settings']];
-    echo '<style>.dl-tabs{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:2px;border-bottom:1px solid #E4E7EF;margin-bottom:14px;scrollbar-width:none}.dl-tabs::-webkit-scrollbar{display:none}
-        .dl-tabs a{padding:7px 12px;font-size:13.5px;color:#5B6275;text-decoration:none;border-bottom:2px solid transparent;white-space:nowrap}.dl-tabs a.on{color:#1E2FE0;border-bottom-color:#1E2FE0;font-weight:600}
+    // CHANGED (spec 20, Task 4): the 16 sections were one line that scrolled sideways with no visible scrollbar, so the
+    // last ones (Performance, Reports, Internalization, Unavailable requests, Settings…) were hidden. They are now in
+    // groups that wrap onto the next line, all visible; on a phone a "Section" menu lists them all.
+    $groups = [
+        'Work' => [['index.php', 'Overview', 'view'], ['list.php', 'Delegations', 'view'], ['suggestions.php', 'Suggestions', 'view'], ['lost.php', 'Unavailable requests', 'view']],
+        'RM Taskers' => [['taskers.php', 'RM Taskers', 'view'], ['offerings.php', 'Services & Taskers', 'view'], ['agreements.php', 'Agreements', 'view'], ['compare.php', 'Compare', 'view']],
+        'Money' => [['payments.php', 'Payments', 'finance'], ['disputes.php', 'Payment disputes', 'finance']],
+        'Quality' => [['issues.php', 'Quality & issues', 'view'], ['performance.php', 'Performance', 'view']],
+        'Insight' => [['analytics.php', 'Analytics', 'reports'], ['reports.php', 'Reports', 'reports'], ['staff.php', 'Staff delegation', 'reports'], ['internal.php', 'Internalization', 'reports']],
+        'Setup' => [['settings.php', 'Settings', 'settings']],
+    ];
+    $can = function ($p) use ($conn) { return dlc($conn, $p) || ($p === 'finance' && dlc($conn, 'approve')); };
+    echo '<style>.dl-nav{display:flex;flex-wrap:wrap;gap:6px 14px;border-bottom:1px solid #E4E7EF;padding-bottom:8px;margin-bottom:14px}.dl-grp{display:flex;flex-wrap:wrap;align-items:center;gap:2px}
+        .dl-grp .g{font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#8A90A3;margin-right:4px}.dl-nav a{padding:4px 9px;font-size:13px;color:#4B5263;text-decoration:none;border-radius:6px;white-space:nowrap}
+        .dl-nav a:hover{background:#F1F3FA}.dl-nav a.on{background:#E8EDFD;color:#1E2FE0;font-weight:600}.dl-sel{display:none}@media (max-width:767.98px){.dl-nav{display:none}.dl-sel{display:block;margin-bottom:12px}}
         .dl-tbl td,.dl-tbl th{font-size:13px;vertical-align:middle}.dl-st{font-size:11px;font-weight:600;padding:2px 8px;border-radius:20px;white-space:nowrap;background:#F1F2F6;color:#4B5263}
         .dl-ok{background:#E1F7EE;color:#0B7A50}.dl-warn{background:#FFF1E0;color:#A04D00}.dl-bad{background:#FCEAEA;color:#B42318}.dl-blue{background:#E8EDFD;color:#1E2FE0}.dl-gold{background:#FFF4D6;color:#8A5A00}
         .dl-kpi{border:1px solid #EEF1F8;border-radius:12px;padding:10px 12px;background:#fff}.dl-kpi .v{font-size:18px;font-weight:700;color:#1E2333}.dl-kpi .l{font-size:12px;color:#6B7280}</style>';
     // CHANGED: "Delegate a sale" is on every Delegations page (it was only on the Delegations list).
     if (dlc($conn, 'create') && strpos($right, 'new.php') === false && $title !== 'Delegate a sale') { $right = '<div class="d-flex flex-wrap gap-2">' . $right . '<a href="new.php" class="btn btn-primary btn-sm"><i class="bi bi-plus-lg"></i> Delegate a sale</a></div>'; }
     echo '<div class="d-flex flex-wrap justify-content-between align-items-end gap-2 mb-2"><div><h3 class="mb-0">' . dl_e($title) . '</h3><div class="small text-muted">Delegations · serve customers through qualified RM Taskers</div></div>' . $right . '</div>';
-    echo '<div class="dl-tabs">';
-    foreach ($tabs as [$f, $l, $p]) { if (dlc($conn, $p) || ($p === 'finance' && dlc($conn, 'approve'))) { echo '<a href="' . $f . '" class="' . ($f === $active ? 'on' : '') . '">' . $l . '</a>'; } }
+    echo '<div class="dl-nav" role="navigation" aria-label="Delegations sections">';
+    $opts = '';
+    foreach ($groups as $g => $tabs) {
+        $tabs = array_values(array_filter($tabs, function ($t) use ($can) { return $can($t[2]); }));
+        if (!$tabs) { continue; }
+        echo '<div class="dl-grp"><span class="g">' . dl_e($g) . '</span>';
+        $opts .= '<optgroup label="' . dl_e($g) . '">';
+        foreach ($tabs as [$f, $l]) {
+            echo '<a href="' . $f . '" class="' . ($f === $active ? 'on' : '') . '"' . ($f === $active ? ' aria-current="page"' : '') . '>' . dl_e($l) . '</a>';
+            $opts .= '<option value="' . $f . '"' . ($f === $active ? ' selected' : '') . '>' . dl_e($l) . '</option>';
+        }
+        echo '</div>';
+        $opts .= '</optgroup>';
+    }
     echo '</div>';
+    echo '<div class="dl-sel"><label class="small text-muted mb-1" for="dlSection">Section</label><select id="dlSection" class="form-select form-select-sm" onchange="if(this.value){location.href=this.value;}">' . ($active === '' || strpos($opts, ' selected') === false ? '<option value="">Choose a section</option>' : '') . $opts . '</select></div>';
     foreach (['success' => 'success', 'error' => 'danger'] as $k => $c) { if (!empty($_GET[$k])) { echo '<div class="alert alert-' . $c . ' py-2 small">' . dl_e($_GET[$k]) . '</div>'; } }
 }
 
