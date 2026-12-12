@@ -1,47 +1,82 @@
 <?php
 define('RM_OS_ALLOW_GUEST', true);
 require 'config/db.php';
+require_once __DIR__ . '/includes/rate_limit.php';
+rl_enforce_block();
 
-session_start();
+if (session_status() === PHP_SESSION_NONE) {
+    $isHttps = !empty($_SERVER['HTTPS']) || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https';
+    session_set_cookie_params([
+        'httponly' => true,
+        'secure'   => $isHttps,
+        'samesite' => 'Lax',
+    ]);
+    session_start();
+}
 
 if (!empty($_SESSION['user_id'])) {
     header('Location: modules/dashboard/index.php');
     exit;
 }
 
+const LOGIN_MAX_FAILS = 3;      // per person (IP + email + business code)
+const LOGIN_MAX_FAILS_IP = 15;  // per IP, in case an attacker changes the email each time
+const LOGIN_WINDOW = 300;       // 5 minutes
+
 if (isset($_POST['login'])) {
-    // only text is accepted (a list such as email[]=x would crash trim() and password_verify())
     $email = is_string($_POST['email'] ?? null) ? trim($_POST['email']) : '';
     $password = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
+    $companyPosted = is_string($_POST['company_code'] ?? null) ? strtoupper(trim($_POST['company_code'])) : '';
     $user = null;
 
-    // includes/tenant.php has already connected to the business named by the business code,
-    // but only if that code exists and the business is active.
-    if (!empty($MM_COMPANY) && isset($conn)) {
-        $statement = mysqli_prepare($conn, 'SELECT id, names, email, password_hash, role FROM users WHERE email = ? AND is_active = 1');
-        mysqli_stmt_bind_param($statement, 's', $email);
-        mysqli_stmt_execute($statement);
-        $user = mysqli_fetch_assoc(mysqli_stmt_get_result($statement));
+    $ip = rl_client_ip();
+    $keyPerson = 'login|' . $ip . '|' . strtolower($email) . '|' . $companyPosted;
+    $keyIp = 'loginip|' . $ip;
+
+    $wait = max(
+        rl_retry_after($keyPerson, LOGIN_MAX_FAILS, LOGIN_WINDOW),
+        rl_retry_after($keyIp, LOGIN_MAX_FAILS_IP, LOGIN_WINDOW)
+    );
+
+    if ($wait > 0) {
+        http_response_code(429);
+        header('Retry-After: ' . $wait);
+        $error = 'Too many failed attempts. Please try again in ' . max(1, (int) ceil($wait / 60)) . ' minute(s).';
     } else {
-        // A wrong business code takes about as long as a wrong password, so the answer does not reveal which one was wrong.
-        password_verify($password, '$2y$10$exFhmYboBXgQb/y.E/iKMOShJo9fh5hWnhxbjVnViqHiidzLM8rJK');
-    }
+        if (!empty($MM_COMPANY) && isset($conn)) {
+            $statement = mysqli_prepare($conn, 'SELECT id, names, email, password_hash, role FROM users WHERE email = ? AND is_active = 1');
+            mysqli_stmt_bind_param($statement, 's', $email);
+            mysqli_stmt_execute($statement);
+            $user = mysqli_fetch_assoc(mysqli_stmt_get_result($statement));
+        } else {
+            password_verify($password, '$2y$10$exFhmYboBXgQb/y.E/iKMOShJo9fh5hWnhxbjVnViqHiidzLM8rJK');
+        }
 
-    if ($user && password_verify($password, $user['password_hash'])) {
-        session_regenerate_id(true);
-        $_SESSION['user_id'] = $user['id'];
-        $_SESSION['user_name'] = $user['names'];
-        $_SESSION['user_role'] = $user['role'];
-        $_SESSION['company_id'] = (int) $MM_COMPANY['id'];
-        mm_remember_company($MM_COMPANY['company_code']);
-        header('Location: modules/dashboard/index.php');
-        exit;
-    }
+        if ($user && password_verify($password, $user['password_hash'])) {
+            rl_clear($keyPerson);
+            session_regenerate_id(true);
+            $_SESSION['user_id'] = $user['id'];
+            $_SESSION['user_name'] = $user['names'];
+            $_SESSION['user_role'] = $user['role'];
+            $_SESSION['company_id'] = (int) $MM_COMPANY['id'];
+            mm_remember_company($MM_COMPANY['company_code']);
+            header('Location: modules/dashboard/index.php');
+            exit;
+        }
 
-    $error = 'Invalid business code, email or password.';
+        rl_fail($keyPerson, LOGIN_WINDOW);
+        rl_fail($keyIp, LOGIN_WINDOW);
+                // A lockout just happened: count it as a strike. Two strikes in 24 hours = IP blocked for 24 hours.
+        if (rl_count($keyPerson, LOGIN_WINDOW) === LOGIN_MAX_FAILS || rl_count($keyIp, LOGIN_WINDOW) === LOGIN_MAX_FAILS_IP) {
+            rl_fail('strike|' . $ip, 86400);
+            if (rl_count('strike|' . $ip, 86400) >= 2) {
+                rl_block_ip($ip, 86400);
+            }
+        }
+        $error = 'Invalid business code, email or password.';
+    }
 }
 
-// Why a visitor was sent back to this page (see includes/tenant.php)
 if (!isset($error)) {
     $why = $_GET['reason'] ?? '';
     if ($why === 'inactive') {
