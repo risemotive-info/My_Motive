@@ -1,22 +1,19 @@
 <?php
-/**
- * login.php — RM STAFF PORTAL sign-in (RISE MOTIVE staff only).
- * CHANGED: RM Staff Portal branding and welcome text; the same session rules as the rest of the portal
- * (30 minutes of inactivity end the session, with the explanation shown here); clean re-login after expiry.
- * CHANGED (new design): full-screen split page — Kigali photo on the left (assets/images/login-bg.jpg),
- * sign-in on the right. The sign-in rules above are unchanged.
- */
 define('RM_OS_ALLOW_GUEST', true);
-require 'config/db.php';
+require 'config/db.php';   // db.php already loads rate_limit.php and blocks banned IPs
+require_once __DIR__ . '/includes/rate_limit.php';
 
 const RM_LOGIN_IDLE_LIMIT = 1800; // same rule as includes/auth.php (30 minutes)
-require_once __DIR__ . '/includes/session_boot.php'; // CHANGED: the staff portal's own session cookie (RMSTAFF), the same on every page
+require_once __DIR__ . '/includes/session_boot.php';
 rm_session_start();
 rm_forget_old_cookie();
 header('Cache-Control: no-store, no-cache, must-revalidate, private');
 
+const LOGIN_MAX_FAILS = 3;      // per person (IP + email)
+const LOGIN_MAX_FAILS_IP = 15;  // per IP, in case the attacker changes the email each time
+const LOGIN_WINDOW = 300;       // 5 minutes
+
 $expired = isset($_GET['expired']);
-// A session that is still open but inactive for more than 30 minutes ends here, with the explanation.
 if (!empty($_SESSION['user_id']) && isset($_SESSION['last_activity']) && time() - (int) $_SESSION['last_activity'] > RM_LOGIN_IDLE_LIMIT) {
     $_SESSION = [];
     session_regenerate_id(true);
@@ -28,26 +25,54 @@ if (!empty($_SESSION['user_id'])) {
 }
 
 if (isset($_POST['login'])) {
-    $email = trim($_POST['email'] ?? '');
-    $password = $_POST['password'] ?? '';
+    // only text is accepted (email[]=x would crash trim())
+    $email = is_string($_POST['email'] ?? null) ? trim($_POST['email']) : '';
+    $password = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
 
-    $statement = mysqli_prepare($conn, 'SELECT id, names, email, password_hash, role FROM users WHERE email = ? AND is_active = 1');
-    mysqli_stmt_bind_param($statement, 's', $email);
-    mysqli_stmt_execute($statement);
-    $user = mysqli_fetch_assoc(mysqli_stmt_get_result($statement));
+    $ip = rl_client_ip();
+    $keyPerson = 'login|' . $ip . '|' . strtolower($email);
+    $keyIp = 'loginip|' . $ip;
 
-    if ($user && password_verify($password, $user['password_hash'])) {
-        session_regenerate_id(true);
-        $_SESSION['user_id'] = $user['id'];
-        $_SESSION['user_name'] = $user['names'];
-        $_SESSION['user_role'] = $user['role'];
-        $_SESSION['last_activity'] = time(); // NEW: the 30-minute rule starts now
-        header('Location: modules/dashboard/index.php');
-        exit;
+    $wait = max(
+        rl_retry_after($keyPerson, LOGIN_MAX_FAILS, LOGIN_WINDOW),
+        rl_retry_after($keyIp, LOGIN_MAX_FAILS_IP, LOGIN_WINDOW)
+    );
+
+    if ($wait > 0) {
+        http_response_code(429);
+        header('Retry-After: ' . $wait);
+        $error = 'Too many failed attempts. Please try again in ' . max(1, (int) ceil($wait / 60)) . ' minute(s).';
+        $expired = false;
+    } else {
+        $statement = mysqli_prepare($conn, 'SELECT id, names, email, password_hash, role FROM users WHERE email = ? AND is_active = 1');
+        mysqli_stmt_bind_param($statement, 's', $email);
+        mysqli_stmt_execute($statement);
+        $user = mysqli_fetch_assoc(mysqli_stmt_get_result($statement));
+
+        if ($user && password_verify($password, $user['password_hash'])) {
+            rl_clear($keyPerson);
+            session_regenerate_id(true);
+            $_SESSION['user_id'] = $user['id'];
+            $_SESSION['user_name'] = $user['names'];
+            $_SESSION['user_role'] = $user['role'];
+            $_SESSION['last_activity'] = time();
+            header('Location: modules/dashboard/index.php');
+            exit;
+        }
+
+        // Wrong login: count it. A lockout is a "strike"; two strikes in 24 hours block the IP for 24 hours.
+        rl_fail($keyPerson, LOGIN_WINDOW);
+        rl_fail($keyIp, LOGIN_WINDOW);
+        if (rl_count($keyPerson, LOGIN_WINDOW) === LOGIN_MAX_FAILS || rl_count($keyIp, LOGIN_WINDOW) === LOGIN_MAX_FAILS_IP) {
+            rl_fail('strike|' . $ip, 86400);
+            if (rl_count('strike|' . $ip, 86400) >= 2) {
+                rl_block_ip($ip, 86400);
+            }
+        }
+
+        $error = 'Invalid email or password.';
+        $expired = false;
     }
-
-    $error = 'Invalid email or password.';
-    $expired = false;
 }
 $h = function ($v) { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); };
 ?>
