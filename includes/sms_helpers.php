@@ -65,8 +65,32 @@ function sms_log(mysqli $conn, ?string $phone, string $text, string $event, ?str
  * Sends one SMS. Returns true when Pindo accepted it.
  * $event names what triggered it (e.g. 'SALE_RECEIPT'), $refType/$refId link it to the record.
  */
-/** Every company sends from the same registered sender name. */
+/** Default sender name, used by every company that has no sender ID of its own. */
 const SMS_SENDER_ID = 'RISEMOTIVE';
+
+/** SMS allowed per calendar month. Change the numbers here. */
+const SMS_LIMIT_OWN_SENDER = 250;   // businesses with their own sender ID (listed in SMS_COMPANY_ACCOUNTS)
+const SMS_LIMIT_DEFAULT = 100;      // businesses that send as SMS_SENDER_ID
+
+/**
+ * Sender ID and Pindo token for the business that $conn is connected to.
+ * Businesses with their own sender ID are listed in SMS_COMPANY_ACCOUNTS (config/sms.php),
+ * keyed by their database name. Every other business uses the default sender and token.
+ */
+function sms_account(mysqli $conn): array {
+    $default = ['sender' => SMS_SENDER_ID, 'token' => PINDO_API_TOKEN, 'own' => false];
+    if (!defined('SMS_COMPANY_ACCOUNTS')) { return $default; }
+    try {
+        $res = mysqli_query($conn, 'SELECT DATABASE()');
+        $db = $res ? (string) mysqli_fetch_row($res)[0] : '';
+    } catch (Throwable $e) {
+        error_log('sms_account failed: ' . $e->getMessage());
+        return $default;
+    }
+    $own = SMS_COMPANY_ACCOUNTS[$db] ?? null;
+    if ($own === null) { return $default; }
+    return ['sender' => trim((string) ($own['sender'] ?? '')), 'token' => trim((string) ($own['token'] ?? '')), 'own' => true];
+}
 
 /** How many SMS parts one message uses: 1 if it fits in 160 characters, otherwise one per 153 characters. */
 function sms_parts(string $text): int {
@@ -81,13 +105,20 @@ function sms_month_usage(mysqli $conn): int {
     return $res ? (int) mysqli_fetch_row($res)[0] : 0;
 }
 
-/** null = this message may be sent. Otherwise the reason it is blocked (the package's monthly limit is used up). */
+/** This business's SMS limit per month. null = no limit (your own business). */
+function sms_monthly_limit(mysqli $conn): ?int {
+    if (sms_account($conn)['own']) { return SMS_LIMIT_OWN_SENDER; }
+    if (!function_exists('mm_sms_quota') || mm_sms_quota() === null) { return null; }
+    return SMS_LIMIT_DEFAULT;
+}
+
+/** null = this message may be sent. Otherwise the reason it is blocked (the monthly limit is used up). */
 function sms_quota_block_reason(mysqli $conn, string $text): ?string {
-    $quota = function_exists('mm_sms_quota') ? mm_sms_quota() : null;   // null = no limit (for example your own business)
+    $quota = sms_monthly_limit($conn);
     if ($quota === null) { return null; }
     $used = sms_month_usage($conn);
     if ($used + sms_parts($text) > $quota) {
-        return 'Monthly SMS limit reached (' . $used . ' of ' . $quota . ' used this month). Upgrade the package to send more.';
+        return 'Monthly SMS limit reached (' . $used . ' of ' . $quota . ' used this month). It restarts on the 1st.';
     }
     return null;
 }
@@ -108,15 +139,16 @@ function sms_send(mysqli $conn, ?string $to, string $text, string $event, ?strin
         sms_log($conn, $phone, $text, $event, $refType, $refId, 'skipped', null, 'SMS is switched off (SMS_ENABLED)', $userId);
         return false;
     }
-    if (PINDO_API_TOKEN === '' || PINDO_API_TOKEN === 'PASTE_YOUR_PINDO_TOKEN_HERE') {
-        sms_log($conn, $phone, $text, $event, $refType, $refId, 'skipped', null, 'Pindo API token is not set in config/sms.php', $userId);
+    $account = sms_account($conn);   // this business's own sender ID and token, or the default ones
+    if ($account['sender'] === '' || $account['token'] === '' || $account['token'] === 'PASTE_YOUR_PINDO_TOKEN_HERE') {
+        sms_log($conn, $phone, $text, $event, $refType, $refId, 'skipped', null, 'Pindo sender ID or API token is not set in config/sms.php', $userId);
         return false;
     }
     if (!function_exists('curl_init')) {
         sms_log($conn, $phone, $text, $event, $refType, $refId, 'failed', null, 'PHP cURL extension is not enabled', $userId);
         return false;
     }
-    // the package's monthly limit: blocked messages are written to the log, so the business can see why
+    // the monthly limit: blocked messages are written to the log, so the business can see why
     $blocked = sms_quota_block_reason($conn, $text);
     if ($blocked !== null) {
         sms_log($conn, $phone, $text, $event, $refType, $refId, 'skipped', null, $blocked, $userId);
@@ -131,11 +163,11 @@ function sms_send(mysqli $conn, ?string $to, string $text, string $event, ?strin
             CURLOPT_CONNECTTIMEOUT => 5,   // never keep a cashier waiting long
             CURLOPT_TIMEOUT => 10,
             CURLOPT_HTTPHEADER => [
-                'Authorization: Bearer ' . PINDO_API_TOKEN,
+                'Authorization: Bearer ' . $account['token'],
                 'Content-Type: application/json',
                 'Accept: application/json',
             ],
-            CURLOPT_POSTFIELDS => json_encode(['to' => $phone, 'text' => $text, 'sender' => SMS_SENDER_ID]),
+            CURLOPT_POSTFIELDS => json_encode(['to' => $phone, 'text' => $text, 'sender' => $account['sender']]),
         ]);
         $body = curl_exec($ch);
         $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);

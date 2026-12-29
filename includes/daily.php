@@ -32,7 +32,7 @@ function daily_company(array $company, bool $dryRun): string
         require_once __DIR__ . '/sms_messages.php';
         require_once __DIR__ . '/credit_charge_helpers.php';
         $profile = company_profile();
-        $quota = mm_sms_quota();
+        $quota = sms_monthly_limit($conn);
         $used = sms_month_usage($conn);
 
         if ($profile['auto_credit_charges']) {

@@ -150,6 +150,7 @@ if (isset($_POST['save'])) {
 company_profile_reset();
 $co = company_profile();
 $quota = mm_sms_quota();
+if (sms_account($conn)['token'] !== PINDO_API_TOKEN) { $quota = null; } // own Pindo account: no limit
 $used = sms_month_usage($conn);
 $h = static fn($v): string => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 $val = static fn(string $k, string $default = ''): string => $h($row[$k] ?? $default);
