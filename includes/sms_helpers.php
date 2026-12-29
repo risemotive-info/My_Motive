@@ -69,7 +69,7 @@ function sms_log(mysqli $conn, ?string $phone, string $text, string $event, ?str
 const SMS_SENDER_ID = 'RISEMOTIVE';
 
 /** SMS allowed per calendar month. Change the numbers here. */
-const SMS_LIMIT_OWN_SENDER = 250;   // businesses with their own sender ID (listed in SMS_COMPANY_ACCOUNTS)
+const SMS_LIMIT_OWN_SENDER = 400;   // businesses with their own sender ID (listed in SMS_COMPANY_ACCOUNTS)
 const SMS_LIMIT_DEFAULT = 100;      // businesses that send as SMS_SENDER_ID
 
 /**
